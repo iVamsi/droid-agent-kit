@@ -83,6 +83,49 @@ class CapabilityPolicyTest {
     }
 
     @Test
+    fun `allows a lexical dotdot that stays inside the project`() {
+        val sub = Files.createDirectories(root.resolve("sub-ok"))
+        val file = root.resolve("inside.txt")
+        Files.writeString(file, "ok")
+        val viaParent = sub.resolve("..").resolve("inside.txt")
+        val viaMissing = root.resolve("missing-dir").resolve("..").resolve("inside.txt")
+        val config = SafetyConfig(allowCapabilities = setOf(Capability.FILE_IMPORT))
+        listOf(viaParent, viaMissing).forEach { path ->
+            val decision =
+                policy(config).authorize(
+                    OperationRequest(
+                        operationId = "file-push",
+                        requiredCapabilities = setOf(Capability.FILE_IMPORT),
+                        destructive = false,
+                        hostPaths = listOf(path),
+                    ),
+                )
+            assertTrue(decision is AuthorizationDecision.Allowed)
+        }
+    }
+
+    @Test
+    fun `denies a symlink followed by dotdot that leaves the project`() {
+        val outsideParent = Files.createTempDirectory("dak-policy-outside")
+        Files.createDirectories(outsideParent.resolve("nested"))
+        Files.writeString(outsideParent.resolve("secret.txt"), "secret")
+        val link = root.resolve("escape-link")
+        Files.createSymbolicLink(link, outsideParent.resolve("nested"))
+        val attack = link.resolve("..").resolve("secret.txt")
+        val decision =
+            policy(SafetyConfig(allowCapabilities = setOf(Capability.FILE_IMPORT))).authorize(
+                OperationRequest(
+                    operationId = "file-push",
+                    requiredCapabilities = setOf(Capability.FILE_IMPORT),
+                    destructive = false,
+                    hostPaths = listOf(attack),
+                ),
+            )
+        assertTrue(decision is AuthorizationDecision.Denied)
+        assertEquals("host-path-denied", (decision as AuthorizationDecision.Denied).code)
+    }
+
+    @Test
     fun `denies forbidden device paths`() {
         val request =
             OperationRequest(

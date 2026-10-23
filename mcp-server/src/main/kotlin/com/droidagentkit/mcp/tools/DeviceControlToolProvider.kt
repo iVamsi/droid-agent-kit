@@ -14,6 +14,7 @@ import com.droidagentkit.core.ResultStatus
 import com.droidagentkit.core.ShellQuote
 import com.droidagentkit.core.ToolGroup
 import com.droidagentkit.core.ToolResult
+import com.droidagentkit.core.resolveHostPath
 import com.droidagentkit.device.DeviceToolContext
 import com.droidagentkit.device.FlowEmitters
 import com.droidagentkit.device.FlowRecorder
@@ -968,9 +969,12 @@ class DeviceControlToolProvider(
         if (denied != null) return denied
         val serial = requireSerial(arguments) ?: return missingSerial("android_file_pull")
         val root = context.resolveRoot(arguments)
-        val outDir = root.resolve("build/droidagentkit/pulls").also { Files.createDirectories(it) }
+        val outDir = context.artifactOutputDir(root).resolve("pulls")
+        context.artifactBudgetBlock()?.let { return context.resultMap(it) }
+        Files.createDirectories(outDir)
         val local = outDir.resolve(remote.substringAfterLast('/').ifBlank { "remote.bin" })
         val result = runAdb(arguments, listOf("-s", serial, "pull", remote, local.toString()), "Pull $remote from $serial", false)
+        if ("artifact-budget-exceeded" in result.warnings) Files.deleteIfExists(local)
         if (result.status == ResultStatus.SUCCESS && Files.exists(local)) {
             val ref =
                 context.registerExistingArtifact(
@@ -1004,8 +1008,9 @@ class DeviceControlToolProvider(
             )
         if (denied != null) return denied
         val serial = requireSerial(arguments) ?: return missingSerial("android_file_push")
-        if (!Files.exists(localFile)) return blocked("missing-local-file", "Local file does not exist: $localPath")
-        val result = runAdb(arguments, listOf("-s", serial, "push", localPath, remote), "Push $localPath to $serial:$remote", false)
+        val opened = resolveHostPath(localFile)
+        if (!Files.exists(opened)) return blocked("missing-local-file", "Local file does not exist: $localPath")
+        val result = runAdb(arguments, listOf("-s", serial, "push", opened.toString(), remote), "Push $localPath to $serial:$remote", false)
         return context.resultMap(result)
     }
 

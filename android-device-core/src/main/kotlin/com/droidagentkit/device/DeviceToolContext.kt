@@ -24,6 +24,9 @@ interface DeviceToolContext {
 
     fun artifactOutputDir(root: Path): Path
 
+    /** Non-null when this session cannot accept another artifact byte. */
+    fun artifactBudgetBlock(): ToolResult?
+
     fun registerExistingArtifact(
         root: Path,
         file: Path,

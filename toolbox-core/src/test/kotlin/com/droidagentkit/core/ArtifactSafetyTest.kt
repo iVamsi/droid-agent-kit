@@ -8,6 +8,32 @@ import java.nio.file.Files
 
 class ArtifactSafetyTest {
     @Test
+    fun `session byte cap refuses a write and drops a file that does not fit`() {
+        val dir = Files.createTempDirectory("dak-art-budget")
+        val streamBudget = InvocationBudget(BudgetLimits(maxArtifactBytesPerSession = 4))
+        val streamWriter = ArtifactWriter(dir, streamBudget)
+        assertThrows(ArtifactBudgetExceeded::class.java) {
+            streamWriter.writeStream("s.bin", ArtifactType.OTHER, "s") { it.write(ByteArray(8)) }
+        }
+        assertTrue(!Files.exists(dir.resolve("s.bin")))
+        assertEquals(0, streamBudget.artifactBytes())
+
+        val budget = InvocationBudget(BudgetLimits(maxArtifactBytesPerSession = 4))
+        val writer = ArtifactWriter(dir, budget)
+        writer.writeText("a.txt", "abcd")
+        assertThrows(ArtifactBudgetExceeded::class.java) { writer.writeText("b.txt", "e") }
+        assertTrue(!Files.exists(dir.resolve("b.txt")))
+
+        val big = dir.resolve("big.bin")
+        Files.write(big, ByteArray(8))
+        assertThrows(ArtifactBudgetExceeded::class.java) {
+            writer.registerExistingFile(big, ArtifactType.OTHER, "big")
+        }
+        assertTrue(!Files.exists(big))
+        assertEquals(4, budget.artifactBytes())
+    }
+
+    @Test
     fun `refuses to write an artifact through a planted symlink`() {
         // The output directory lives under the inspected project (build/droidagentkit/), so a
         // repository can commit a link there named like an artifact the writer produces. Following

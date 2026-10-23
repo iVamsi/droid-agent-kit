@@ -1,11 +1,13 @@
 package com.droidagentkit.mcp
 
 import com.droidagentkit.auditor.CapabilitySummaryBuilder
+import com.droidagentkit.core.ArtifactBudgetExceeded
 import com.droidagentkit.core.ArtifactRef
 import com.droidagentkit.core.ArtifactSensitivity
 import com.droidagentkit.core.ArtifactType
 import com.droidagentkit.core.ArtifactWriter
 import com.droidagentkit.core.AuthorizationDecision
+import com.droidagentkit.core.BudgetDecision
 import com.droidagentkit.core.CancellationToken
 import com.droidagentkit.core.Capability
 import com.droidagentkit.core.CheckStatus
@@ -17,6 +19,7 @@ import com.droidagentkit.core.DroidAgentConfig
 import com.droidagentkit.core.DroidAgentConfigLoader
 import com.droidagentkit.core.InProcessManagedJobRunner
 import com.droidagentkit.core.InteractiveConfirmer
+import com.droidagentkit.core.InvocationBudget
 import com.droidagentkit.core.Json
 import com.droidagentkit.core.ManagedJobRunner
 import com.droidagentkit.core.OperationPolicy
@@ -158,16 +161,18 @@ class DroidAgentMcpDispatcher(
 
     override val instructions: String = "Use DroidAgentKit only for the project root selected when this server started."
 
+    private val sessionBudget = InvocationBudget(config.safety.budgets)
+
     private val operationPolicy: OperationPolicy =
         // The confirmer is read per call rather than injected once: it belongs to whichever
         // client connection is asking, and the policy outlives any single call.
-        DefaultOperationPolicy(config.safety, listOf(projectRoot)) { request ->
+        DefaultOperationPolicy(config.safety, listOf(projectRoot), sessionBudget) { request ->
             CurrentToolCall.context().confirmer.confirm(request)
         }
 
     private val managedJobRunner: ManagedJobRunner by lazy {
         InProcessManagedJobRunner(
-            ProcessRunner(Redactor(config.redaction), ArtifactWriter(artifactOutputDir(projectRoot))),
+            ProcessRunner(Redactor(config.redaction), artifactWriter(projectRoot)),
         )
     }
 
@@ -620,6 +625,14 @@ class DroidAgentMcpDispatcher(
     ): Map<String, Any> =
         try {
             registry.call(name, arguments)
+        } catch (error: ArtifactBudgetExceeded) {
+            resultMap(
+                ToolResult(
+                    status = ResultStatus.BLOCKED,
+                    summary = error.message ?: "This session's artifact byte cap is already reached.",
+                    warnings = listOf("artifact-budget-exceeded"),
+                ),
+            )
         } catch (error: ProjectRootViolation) {
             resultMap(
                 ToolResult(
@@ -1330,7 +1343,7 @@ class DroidAgentMcpDispatcher(
                 }
             }
 
-        val writer = ArtifactWriter(artifactOutputDir(root))
+        val writer = artifactWriter(root)
         val ref = writer.writeText("android-report.md", markdown, ArtifactType.MARKDOWN, "Android project report")
 
         val capabilitySummaryMap: Map<String, Any> =
@@ -1609,10 +1622,12 @@ class DroidAgentMcpDispatcher(
         }
     }
 
+    private fun artifactWriter(root: Path): ArtifactWriter = ArtifactWriter(artifactOutputDir(root), sessionBudget)
+
     private fun runner(root: Path): ProcessRunner =
         ProcessRunner(
             Redactor(config.redaction),
-            ArtifactWriter(artifactOutputDir(root)),
+            artifactWriter(root),
         )
 
     override fun artifactOutputDir(root: Path): Path {
@@ -1642,7 +1657,17 @@ class DroidAgentMcpDispatcher(
         type: ArtifactType,
         description: String,
         sensitivity: ArtifactSensitivity,
-    ): ArtifactRef = ArtifactWriter(artifactOutputDir(root)).registerExistingFile(file, type, description, sensitivity)
+    ): ArtifactRef = artifactWriter(root).registerExistingFile(file, type, description, sensitivity)
+
+    override fun artifactBudgetBlock(): ToolResult? {
+        if (sessionBudget.remainingArtifactBytes() > 0L) return null
+        val decision = sessionBudget.recordArtifactBytes(1) as? BudgetDecision.Exceeded ?: return null
+        return ToolResult(
+            status = ResultStatus.BLOCKED,
+            summary = decision.reason,
+            warnings = listOf(decision.code),
+        )
+    }
 
     override fun authorize(request: OperationRequest): AuthorizationDecision = operationPolicy.authorize(request)
 

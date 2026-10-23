@@ -9,6 +9,7 @@ import kotlin.io.path.createDirectories
 
 class ArtifactWriter(
     private val outputDir: Path,
+    private val budget: InvocationBudget? = null,
 ) {
     init {
         // The leaf-file symlink check below covers artifacts written *into* this directory, but not
@@ -34,8 +35,10 @@ class ArtifactWriter(
     ): ArtifactRef {
         val safeName = sanitize(name)
         val path = outputDir.resolve(safeName).also { rejectSymlink(it) }
-        Files.newOutputStream(path, *WRITE_NOFOLLOW).use { it.write(text.toByteArray(Charsets.UTF_8)) }
-        return ref(path, type, description, sensitivity, text.length.toLong(), sha256(text.toByteArray(Charsets.UTF_8)))
+        val encoded = text.toByteArray(Charsets.UTF_8)
+        chargeOrThrow(encoded.size.toLong())
+        Files.newOutputStream(path, *WRITE_NOFOLLOW).use { it.write(encoded) }
+        return ref(path, type, description, sensitivity, text.length.toLong(), sha256(encoded))
     }
 
     fun writeBytes(
@@ -47,6 +50,7 @@ class ArtifactWriter(
     ): ArtifactRef {
         val safeName = sanitize(name)
         val path = outputDir.resolve(safeName).also { rejectSymlink(it) }
+        chargeOrThrow(bytes.size.toLong())
         Files.newOutputStream(path, *WRITE_NOFOLLOW).use { it.write(bytes) }
         return ref(path, type, description, sensitivity, bytes.size.toLong(), sha256(bytes))
     }
@@ -61,6 +65,7 @@ class ArtifactWriter(
     ): StreamResult {
         val safeName = sanitize(name)
         val path = outputDir.resolve(safeName).also { rejectSymlink(it) }
+        rejectIfExhausted()
         val digest = MessageDigest.getInstance("SHA-256")
         var written = 0L
         var truncated = false
@@ -100,6 +105,14 @@ class ArtifactWriter(
                 }
             }.use { sink -> drain(sink) }
         }
+        // ponytail: one stream can land before its size is known; deleted if it does not fit.
+        // Stop the copy at remainingArtifactBytes() if that overshoot matters.
+        try {
+            chargeOrThrow(written)
+        } catch (error: ArtifactBudgetExceeded) {
+            Files.deleteIfExists(path)
+            throw error
+        }
         val artifact = ref(path, type, description, sensitivity, written, hex(digest.digest()))
         return StreamResult(artifact, truncated)
     }
@@ -133,6 +146,12 @@ class ArtifactWriter(
         val outputRoot = runCatching { outputDir.toRealPath() }.getOrDefault(outputDir.toAbsolutePath().normalize())
         require(resolved.startsWith(outputRoot)) { "Artifact path '$resolved' is outside the configured output directory." }
         val size = Files.size(resolved)
+        try {
+            chargeOrThrow(size)
+        } catch (error: ArtifactBudgetExceeded) {
+            Files.deleteIfExists(resolved)
+            throw error
+        }
         return ref(resolved, type, description, sensitivity, size, sha256File(resolved))
     }
 
@@ -206,6 +225,16 @@ class ArtifactWriter(
         }
 
     private fun sha256(bytes: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+    private fun chargeOrThrow(bytes: Long) {
+        val decision = budget?.recordArtifactBytes(bytes) ?: return
+        if (decision is BudgetDecision.Exceeded) throw ArtifactBudgetExceeded(decision.reason)
+    }
+
+    private fun rejectIfExhausted() {
+        if (budget == null || budget.remainingArtifactBytes() > 0L) return
+        chargeOrThrow(1)
+    }
 
     private fun hex(bytes: ByteArray): String = bytes.joinToString(separator = "") { byte -> "%02x".format(byte) }
 

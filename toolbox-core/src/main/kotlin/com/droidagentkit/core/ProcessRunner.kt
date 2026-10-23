@@ -83,13 +83,17 @@ class ProcessRunner(
 
         val redacted = redactor.redact(capturedOutput.bytes.toString(Charsets.UTF_8))
         val artifact =
-            artifactWriter.writeText(
-                "${spec.id}.log",
-                redacted.text,
-                ArtifactType.LOG,
-                "${spec.id} command output",
-                spec.sensitivity,
-            )
+            try {
+                artifactWriter.writeText(
+                    "${spec.id}.log",
+                    redacted.text,
+                    ArtifactType.LOG,
+                    "${spec.id} command output",
+                    spec.sensitivity,
+                )
+            } catch (error: ArtifactBudgetExceeded) {
+                return budgetBlocked(error)
+            }
         val status =
             when {
                 !completed -> ResultStatus.PARTIAL
@@ -130,13 +134,17 @@ class ProcessRunner(
         val artifactType = spec.artifactType ?: ArtifactType.SCREENSHOT
         val sensitivity = spec.sensitivity
         val result =
-            artifactWriter.writeStream(
-                name = artifactName,
-                type = artifactType,
-                description = "${spec.id} binary capture",
-                sensitivity = sensitivity,
-                maxBytes = spec.maxCaptureBytes,
-            ) { sink -> sink.write(captured.bytes) }
+            try {
+                artifactWriter.writeStream(
+                    name = artifactName,
+                    type = artifactType,
+                    description = "${spec.id} binary capture",
+                    sensitivity = sensitivity,
+                    maxBytes = spec.maxCaptureBytes,
+                ) { sink -> sink.write(captured.bytes) }
+            } catch (error: ArtifactBudgetExceeded) {
+                return budgetBlocked(error)
+            }
         val status =
             when {
                 !completed -> ResultStatus.PARTIAL
@@ -151,6 +159,13 @@ class ProcessRunner(
             warnings = warnings(completed, captured.truncated || result.truncated),
         )
     }
+
+    private fun budgetBlocked(error: ArtifactBudgetExceeded): ToolResult =
+        ToolResult(
+            status = ResultStatus.BLOCKED,
+            summary = error.message ?: "This session's artifact byte cap is already reached.",
+            warnings = listOf("artifact-budget-exceeded"),
+        )
 
     private fun cancelledResult(
         spec: CommandSpec,

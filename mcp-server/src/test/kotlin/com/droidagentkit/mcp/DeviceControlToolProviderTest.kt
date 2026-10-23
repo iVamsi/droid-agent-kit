@@ -1,5 +1,6 @@
 package com.droidagentkit.mcp
 
+import com.droidagentkit.core.BudgetLimits
 import com.droidagentkit.core.Capability
 import com.droidagentkit.core.DroidAgentConfig
 import com.droidagentkit.core.ToolGroup
@@ -435,6 +436,115 @@ class DeviceControlToolProviderTest {
             )
 
         assertEquals("success", result["status"])
+    }
+
+    @Test
+    fun `file push is blocked when a symlink and dotdot leave the project`() {
+        val root = Files.createTempDirectory("dak-push-link")
+        val outsideParent = Files.createTempDirectory("dak-push-outside")
+        Files.createDirectories(outsideParent.resolve("nested"))
+        val secret = outsideParent.resolve("secret.txt")
+        Files.writeString(secret, "secret")
+        Files.createSymbolicLink(root.resolve("link"), outsideParent.resolve("nested"))
+        val attack = root.resolve("link").resolve("..").resolve("secret.txt")
+        val dispatcher = dispatcher(root, controlConfig(root, setOf(Capability.FILE_IMPORT)))
+
+        val result =
+            dispatcher.call(
+                "android_file_push",
+                mapOf(
+                    "rootPath" to root.toString(),
+                    "deviceSerial" to "emulator-5554",
+                    "localPath" to attack.toString(),
+                    "remotePath" to "/sdcard/x",
+                    "confirmDestructive" to true,
+                ),
+            )
+
+        assertEquals("blocked", result["status"])
+        assertTrue((result["warnings"] as List<*>).contains("host-path-denied"))
+        assertEquals("secret", Files.readString(secret))
+    }
+
+    @Test
+    fun `file push sends adb the path that was authorized`() {
+        val root = Files.createTempDirectory("dak-push-resolved")
+        val payload = Files.createDirectories(root.resolve("real")).resolve("payload.txt")
+        Files.writeString(payload, "hi")
+        Files.createSymbolicLink(root.resolve("link"), root.resolve("real"))
+        val log = root.resolve("adb-args.txt")
+        val script = root.resolve("record-adb.sh")
+        Files.writeString(
+            script,
+            "#!/bin/bash\nprintf '%s\\n' \"\$@\" > \"${log}\"\nexit 0\n",
+        )
+        assumePosixFilesystem()
+        Files.setPosixFilePermissions(script, PosixFilePermissions.fromString("rwxr-xr-x"))
+        val config = controlConfig(root, setOf(Capability.FILE_IMPORT))
+        val dispatcher =
+            dispatcher(root, config.copy(safety = config.safety.copy(adbPath = script.toString())))
+
+        val result =
+            dispatcher.call(
+                "android_file_push",
+                mapOf(
+                    "rootPath" to root.toString(),
+                    "deviceSerial" to "emulator-5554",
+                    "localPath" to root.resolve("link").resolve("payload.txt").toString(),
+                    "remotePath" to "/sdcard/x",
+                    "confirmDestructive" to true,
+                ),
+            )
+
+        assertEquals("success", result["status"])
+        val recorded = Files.readString(log)
+        assertTrue(recorded.contains(payload.toRealPath().toString()))
+        assertTrue(!recorded.contains("/link/"))
+    }
+
+    @Test
+    fun `file pull is blocked when the artifact directory resolves outside the project`() {
+        val root = Files.createTempDirectory("dak-pull-link")
+        val outside = Files.createTempDirectory("dak-pull-outside")
+        Files.createSymbolicLink(root.resolve("build"), outside)
+        val dispatcher = dispatcher(root, controlConfig(root, setOf(Capability.FILE_EXPORT)))
+
+        val result =
+            dispatcher.call(
+                "android_file_pull",
+                mapOf(
+                    "rootPath" to root.toString(),
+                    "deviceSerial" to "emulator-5554",
+                    "remotePath" to "/sdcard/Download/report.pdf",
+                ),
+            )
+
+        assertEquals("blocked", result["status"])
+        assertTrue((result["warnings"] as List<*>).contains("project-root-denied"))
+        assertEquals(0, Files.list(outside).use { it.count() })
+    }
+
+    @Test
+    fun `file pull is blocked when the output does not fit the session artifact cap`() {
+        val root = Files.createTempDirectory("dak-pull-cap")
+        val base = controlConfig(root, setOf(Capability.FILE_EXPORT))
+        val config =
+            base.copy(safety = base.safety.copy(budgets = BudgetLimits(maxArtifactBytesPerSession = 1)))
+        val dispatcher = dispatcher(root, config)
+
+        val result =
+            dispatcher.call(
+                "android_file_pull",
+                mapOf(
+                    "rootPath" to root.toString(),
+                    "deviceSerial" to "emulator-5554",
+                    "remotePath" to "/sdcard/Download/report.pdf",
+                ),
+            )
+
+        assertEquals("blocked", result["status"])
+        assertTrue((result["warnings"] as List<*>).contains("artifact-budget-exceeded"))
+        assertTrue(!Files.exists(root.resolve("build/droidagentkit/pulls/report.pdf")))
     }
 
     @Test

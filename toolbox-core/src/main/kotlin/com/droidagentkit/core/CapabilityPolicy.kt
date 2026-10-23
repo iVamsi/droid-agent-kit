@@ -163,7 +163,7 @@ class DefaultOperationPolicy(
             if (realRoots.none { resolved.startsWith(it) }) {
                 return AuthorizationDecision.Denied(
                     "host-path-denied",
-                    "Host path '${path.toAbsolutePath().normalize()}' is outside the allowed roots.",
+                    "Host path '${path.toAbsolutePath()}' is outside the allowed roots.",
                 )
             }
         }
@@ -196,24 +196,7 @@ class DefaultOperationPolicy(
         val ALLOWED_DEVICE_PATH_PREFIXES =
             listOf("/sdcard/", "/storage/emulated/0/", "/storage/self/primary/")
 
-        /**
-         * Absolute path with symlinks resolved, tolerating a target that does not exist yet.
-         *
-         * `normalize()` alone is lexical, so a link inside an allowed root pointed anywhere and the
-         * containment check still passed. A pull destination legitimately may not exist, so this
-         * resolves the deepest ancestor that does and re-appends the rest, which catches a link
-         * anywhere along the existing part of the path.
-         */
-        fun resolveThroughLinks(path: Path): Path {
-            val absolute = path.toAbsolutePath().normalize()
-            var existing = absolute
-            while (existing.parent != null && !Files.exists(existing)) {
-                existing = existing.parent
-            }
-            val real = runCatching { existing.toRealPath() }.getOrDefault(existing)
-            val remainder = runCatching { existing.relativize(absolute) }.getOrNull()
-            return if (remainder == null || remainder.toString().isEmpty()) real else real.resolve(remainder).normalize()
-        }
+        fun resolveThroughLinks(path: Path): Path = resolveHostPath(path)
 
         fun normalizeDevicePath(path: String): String {
             val segments = path.split("/")
@@ -228,4 +211,45 @@ class DefaultOperationPolicy(
             return "/" + normalized.joinToString("/")
         }
     }
+}
+
+/**
+ * Resolves [path] the way the kernel will open it.
+ *
+ * Existing names are realpath'd before `..` is applied, so `link/../secret` cannot collapse back
+ * inside an allowed root. A missing tail cannot itself be a link, so that remainder is lexical.
+ */
+fun resolveHostPath(path: Path): Path {
+    val absolute = path.toAbsolutePath()
+    val root = absolute.root ?: return absolute.normalize()
+    var resolved = root
+    val pending = ArrayDeque<String>()
+    for (name in absolute) {
+        val text = name.toString()
+        if (pending.isNotEmpty()) {
+            pending.addLast(text)
+            continue
+        }
+        when (text) {
+            "", "." -> Unit
+            ".." -> resolved.parent?.let { resolved = it }
+            else -> {
+                val next = resolved.resolve(text)
+                if (Files.exists(next)) {
+                    resolved = runCatching { next.toRealPath() }.getOrDefault(next)
+                } else {
+                    pending.addLast(text)
+                }
+            }
+        }
+    }
+    for (name in pending) {
+        resolved =
+            when (name) {
+                "", "." -> resolved
+                ".." -> resolved.parent ?: resolved
+                else -> resolved.resolve(name)
+            }
+    }
+    return resolved.normalize()
 }

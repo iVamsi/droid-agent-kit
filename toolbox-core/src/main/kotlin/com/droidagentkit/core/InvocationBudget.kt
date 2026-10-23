@@ -64,6 +64,8 @@ class InvocationBudget(
 
     fun artifactBytes(): Long = synchronized(lock) { artifactBytesWritten }
 
+    fun remainingArtifactBytes(): Long = synchronized(lock) { (limits.maxArtifactBytesPerSession - artifactBytesWritten).coerceAtLeast(0) }
+
     private companion object {
         val DESTRUCTIVE_WINDOW: Duration = Duration.ofMinutes(1)
     }
@@ -82,3 +84,7 @@ sealed interface BudgetDecision {
         val reason: String,
     ) : BudgetDecision
 }
+
+class ArtifactBudgetExceeded(
+    message: String,
+) : IllegalStateException(message)

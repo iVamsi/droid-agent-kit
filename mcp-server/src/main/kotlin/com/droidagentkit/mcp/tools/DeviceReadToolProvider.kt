@@ -408,6 +408,7 @@ class DeviceReadToolProvider(
         }
         val root = context.resolveRoot(arguments)
         val outputDir = context.artifactOutputDir(root)
+        context.artifactBudgetBlock()?.let { return context.resultMap(it) }
         val bugDir = outputDir.resolve("bugreport-${context.safeId(serial)}-${System.currentTimeMillis()}")
         Files.createDirectories(bugDir)
         val runResult =
@@ -424,7 +425,14 @@ class DeviceReadToolProvider(
                     sensitivity = ArtifactSensitivity.SENSITIVE,
                 ),
             )
-        if (runResult.status == ResultStatus.BLOCKED) return context.resultMap(runResult)
+        if (runResult.status == ResultStatus.BLOCKED) {
+            if ("artifact-budget-exceeded" in runResult.warnings) {
+                Files.walk(bugDir).use { paths ->
+                    paths.sorted(java.util.Comparator.reverseOrder()).forEach { Files.deleteIfExists(it) }
+                }
+            }
+            return context.resultMap(runResult)
+        }
         val zip =
             Files
                 .list(bugDir)
@@ -633,6 +641,7 @@ class DeviceReadToolProvider(
         if (snapshot.state == JobState.EXPIRED) warnings += "unknown-job"
 
         val localPath = context.artifactOutputDir(root).resolve("$jobId.mp4")
+        context.artifactBudgetBlock()?.let { return context.resultMap(it) }
         val pull =
             context.run(
                 root,
@@ -647,7 +656,10 @@ class DeviceReadToolProvider(
                     sensitivity = ArtifactSensitivity.SENSITIVE,
                 ),
             )
-        if (pull.status == ResultStatus.BLOCKED) return context.resultMap(pull)
+        if (pull.status == ResultStatus.BLOCKED) {
+            if ("artifact-budget-exceeded" in pull.warnings) Files.deleteIfExists(localPath)
+            return context.resultMap(pull)
+        }
 
         // Deleting runs whether or not the pull produced a file: a lost recording is preferable to
         // one left behind on the device.
