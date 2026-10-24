@@ -300,7 +300,7 @@ class DeviceReadToolProviderTest {
                 ),
             )
 
-        assertEquals("success", result["status"])
+        assertEquals("blocked", result["status"])
         assertTrue(!Files.exists(marker))
     }
 
