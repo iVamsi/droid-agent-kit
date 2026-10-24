@@ -500,8 +500,65 @@ class McpDispatcherTest {
                 ),
             )
 
-        assertEquals("success", result["status"])
+        assertEquals("blocked", result["status"])
         assertTrue(!Files.exists(marker))
+    }
+
+    @Test
+    fun `core device tools reject a device serial in flag position`() {
+        val root = Files.createTempDirectory("dak-serial-flag")
+        val dispatcher = DroidAgentMcpDispatcher(DroidAgentConfig.default(), root)
+
+        for (tool in listOf("android_app_launch", "android_logcat_capture", "android_screen_snapshot", "android_crash_triage")) {
+            val result =
+                dispatcher.call(
+                    tool,
+                    mapOf("rootPath" to root.toString(), "deviceSerial" to "-H", "packageName" to "com.example.app"),
+                )
+
+            assertEquals(tool, "blocked", result["status"])
+            assertTrue(tool, (result["warnings"] as List<*>).contains("invalid-device-serial"))
+        }
+    }
+
+    @Test
+    fun `app launch rejects a package name in flag position`() {
+        val root = Files.createTempDirectory("dak-package-flag")
+        val dispatcher = DroidAgentMcpDispatcher(DroidAgentConfig.default(), root)
+
+        val result =
+            dispatcher.call(
+                "android_app_launch",
+                mapOf("rootPath" to root.toString(), "deviceSerial" to "emulator-5554", "packageName" to "--user"),
+            )
+
+        assertEquals("blocked", result["status"])
+        assertTrue((result["warnings"] as List<*>).contains("invalid-package-name"))
+    }
+
+    @Test
+    fun `screen snapshot runs the configured adb binary`() {
+        val root = Files.createTempDirectory("dak-snapshot-adb")
+        val marker = root.resolve("adb.called")
+        val adb = root.resolve("fake-adb.sh")
+        Files.writeString(adb, "#!/bin/sh\ntouch '$marker'\nprintf 'png'\n")
+        assumePosixFilesystem()
+        Files.setPosixFilePermissions(
+            adb,
+            java.nio.file.attribute.PosixFilePermissions
+                .fromString("rwxr-xr-x"),
+        )
+        val config =
+            DroidAgentConfig.default().copy(
+                safety = DroidAgentConfig.default().safety.copy(adbPath = adb.toString()),
+            )
+
+        DroidAgentMcpDispatcher(config, root).call(
+            "android_screen_snapshot",
+            mapOf("rootPath" to root.toString(), "deviceSerial" to "emulator-5554"),
+        )
+
+        assertTrue(Files.exists(marker))
     }
 
     @Test

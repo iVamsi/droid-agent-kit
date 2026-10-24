@@ -13,6 +13,7 @@ import com.droidagentkit.core.Capability
 import com.droidagentkit.core.CheckStatus
 import com.droidagentkit.core.CommandSpec
 import com.droidagentkit.core.DefaultOperationPolicy
+import com.droidagentkit.core.DeviceIdentifiers
 import com.droidagentkit.core.DiagnosticFinding
 import com.droidagentkit.core.DoctorChecks
 import com.droidagentkit.core.DroidAgentConfig
@@ -119,6 +120,7 @@ data class ToolCallContext(
 }
 
 private const val DOCTOR_PROBE_TIMEOUT_SECONDS = 10L
+private const val MAX_LOGCAT_LINES = 20_000
 
 interface McpDispatcher {
     val instructions: String
@@ -624,7 +626,7 @@ class DroidAgentMcpDispatcher(
         arguments: Map<String, Any?>,
     ): Map<String, Any> =
         try {
-            registry.call(name, arguments)
+            invalidIdentifier(arguments) ?: registry.call(name, arguments)
         } catch (error: ArtifactBudgetExceeded) {
             resultMap(
                 ToolResult(
@@ -642,6 +644,24 @@ class DroidAgentMcpDispatcher(
                 ),
             )
         }
+
+    /**
+     * Checks the serial and package name once for every tool. Not every tool goes through
+     * [OperationPolicy.authorize], and a value starting with `-` would be read as an adb flag.
+     */
+    private fun invalidIdentifier(arguments: Map<String, Any?>): Map<String, Any>? {
+        val serial = arguments["deviceSerial"]?.toString().orEmpty()
+        val packageName = arguments["packageName"]?.toString().orEmpty()
+        val (code, summary) =
+            when {
+                serial.isNotEmpty() && !DeviceIdentifiers.isValidDeviceSerial(serial) ->
+                    "invalid-device-serial" to "Device serial '$serial' is not a valid adb serial."
+                packageName.isNotEmpty() && !DeviceIdentifiers.isValidPackageName(packageName) ->
+                    "invalid-package-name" to "Package name '$packageName' is not a valid Android package name."
+                else -> return null
+            }
+        return resultMap(ToolResult(status = ResultStatus.BLOCKED, summary = summary, warnings = listOf(code)))
+    }
 
     private fun dispatchCore(
         name: String,
@@ -1080,7 +1100,7 @@ class DroidAgentMcpDispatcher(
                         warnings = listOf("missing-device-serial"),
                     ),
                 )
-        val maxLines = arguments["maxLines"]?.toString()?.toIntOrNull() ?: 500
+        val maxLines = (arguments["maxLines"]?.toString()?.toIntOrNull() ?: 500).coerceIn(1, MAX_LOGCAT_LINES)
         val command = listOf("-s", serial, "logcat", "-d", "-t", maxLines.toString())
         return runAdb(command, "adb-logcat", rootPath(arguments))
     }
@@ -1101,7 +1121,7 @@ class DroidAgentMcpDispatcher(
             runner(root).run(
                 com.droidagentkit.core.CommandSpec(
                     id = "adb-screenshot",
-                    command = listOf("adb", "-s", serial, "exec-out", "screencap", "-p"),
+                    command = listOf(config.safety.adbPath, "-s", serial, "exec-out", "screencap", "-p"),
                     workingDirectory = root.toString(),
                     mutatesProject = false,
                     requiresDevice = true,
@@ -1130,7 +1150,7 @@ class DroidAgentMcpDispatcher(
         val compressed = arguments["compressed"] != false
         val dumpCommand =
             buildList {
-                add("adb")
+                add(config.safety.adbPath)
                 add("-s")
                 add(serial)
                 add("exec-out")
@@ -1398,7 +1418,7 @@ class DroidAgentMcpDispatcher(
                         warnings = listOf("missing-device-serial"),
                     ),
                 )
-        val maxLines = arguments["maxLines"]?.toString()?.toIntOrNull() ?: 500
+        val maxLines = (arguments["maxLines"]?.toString()?.toIntOrNull() ?: 500).coerceIn(1, MAX_LOGCAT_LINES)
         val root = rootPath(arguments)
         val runResult = runAdbCommand(listOf("-s", serial, "logcat", "-d", "-t", maxLines.toString()), "adb-crash-triage", root)
         val logArtifact = runResult.artifacts.firstOrNull() ?: return resultMap(runResult)
