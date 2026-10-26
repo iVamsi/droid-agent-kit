@@ -6,6 +6,8 @@ pre-release convention `0.y.z-alpha` until a stable 1.0 release.
 
 ## Unreleased
 
+## [0.3.2-alpha] - 2026-10-25
+
 ### Fixed
 
 - `android_logcat_start` rejects filter tokens that are logcat flags (`-c`, `-b`, `-G`), so a read
