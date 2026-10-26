@@ -335,6 +335,47 @@ class DeviceControlToolProviderTest {
     }
 
     @Test
+    fun `run_flow rejects more than 25 actions`() {
+        val root = Files.createTempDirectory("dak-flow-cap")
+        val dispatcher = dispatcher(root, controlConfig(root, setOf(Capability.DEVICE_INPUT, Capability.APP_CONTROL)))
+        val actions = List(26) { mapOf("tool" to "android_input_tap", "arguments" to mapOf("x" to 1, "y" to 1)) }
+
+        val result =
+            dispatcher.call(
+                "android_run_flow",
+                mapOf("rootPath" to root.toString(), "deviceSerial" to "emulator-5554", "actions" to actions),
+            )
+
+        assertEquals("blocked", result["status"])
+        assertTrue((result["warnings"] as List<*>).contains("flow-too-long"))
+    }
+
+    @Test
+    fun `run_flow rejects a nested flow`() {
+        val root = Files.createTempDirectory("dak-flow-nested")
+        val dispatcher = dispatcher(root, controlConfig(root, setOf(Capability.DEVICE_INPUT, Capability.APP_CONTROL)))
+        val actions =
+            listOf(
+                mapOf(
+                    "tool" to "android_run_flow",
+                    "arguments" to mapOf("actions" to listOf(mapOf("tool" to "android_input_tap"))),
+                ),
+            )
+
+        val result =
+            dispatcher.call(
+                "android_run_flow",
+                mapOf("rootPath" to root.toString(), "deviceSerial" to "emulator-5554", "actions" to actions),
+            )
+
+        assertEquals("failed", result["status"])
+        @Suppress("UNCHECKED_CAST")
+        val steps = result["steps"] as List<Map<String, Any>>
+        assertEquals(1, steps.size)
+        assertTrue((steps[0]["warnings"] as List<*>).contains("nested-flow"))
+    }
+
+    @Test
     fun `file push is blocked when file_import capability is not enabled`() {
         val root = Files.createTempDirectory("dak-push-cap")
         val dispatcher = dispatcher(root, controlConfig(root))
@@ -582,6 +623,46 @@ class DeviceControlToolProviderTest {
             )
 
         assertEquals("success", result["status"])
+    }
+
+    @Test
+    fun `file pull does not use a device path segment as a host path`() {
+        val root = Files.createTempDirectory("dak-pull-name")
+        val dispatcher = dispatcher(root, controlConfig(root, setOf(Capability.FILE_EXPORT)))
+
+        val result =
+            dispatcher.call(
+                "android_file_pull",
+                mapOf(
+                    "rootPath" to root.toString(),
+                    "deviceSerial" to "emulator-5554",
+                    "remotePath" to "/sdcard/foo\\..\\..\\evil",
+                ),
+            )
+
+        assertEquals("success", result["status"])
+        val pulls = root.resolve("build/droidagentkit/pulls")
+        assertTrue(Files.exists(pulls.resolve("remote.bin")))
+        assertTrue(Files.list(pulls).use { stream -> stream.allMatch { it.fileName.toString() == "remote.bin" } })
+    }
+
+    @Test
+    fun `emulator snapshot save rejects a name that would be a second console command`() {
+        val root = Files.createTempDirectory("dak-snapshot-inject")
+        val dispatcher = dispatcher(root, controlConfig(root, setOf(Capability.EMULATOR_CONTROL)))
+
+        val result =
+            dispatcher.call(
+                "android_emulator_snapshot_save",
+                mapOf(
+                    "rootPath" to root.toString(),
+                    "deviceSerial" to "emulator-5554",
+                    "snapshotName" to "ok\nkill",
+                ),
+            )
+
+        assertEquals("blocked", result["status"])
+        assertTrue((result["warnings"] as List<*>).contains("invalid-snapshot-name"))
     }
 
     private fun fakeAdb(root: java.nio.file.Path): String {

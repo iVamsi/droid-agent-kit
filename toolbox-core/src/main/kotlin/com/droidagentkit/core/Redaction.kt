@@ -47,6 +47,9 @@ private class BoundedCharSequence(
  */
 private const val MAX_KEY_CHARS = 64
 
+/** How many caller-supplied patterns a redaction pass will run. */
+internal const val MAX_EXTRA_PATTERNS = 16
+
 class Redactor(
     private val config: RedactionConfig,
     private val patternBudgetNanos: Long = DEFAULT_PATTERN_BUDGET_NANOS,
@@ -184,7 +187,9 @@ class Redactor(
                 }
             }
         }
-        for ((index, pattern) in config.extraPatterns.withIndex()) {
+        // A project config can supply these patterns. Cap the count so a hostile file cannot turn
+        // the per-pattern deadline into an arbitrarily long stall.
+        for ((index, pattern) in config.extraPatterns.take(MAX_EXTRA_PATTERNS).withIndex()) {
             val regex =
                 try {
                     Regex(pattern)

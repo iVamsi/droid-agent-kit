@@ -8,6 +8,25 @@ pre-release convention `0.y.z-alpha` until a stable 1.0 release.
 
 ### Fixed
 
+- `android_logcat_start` rejects filter tokens that are logcat flags (`-c`, `-b`, `-G`), so a read
+  tool cannot clear or resize the device log. Streaming logcat and screenrecord arguments are
+  single-quoted on the device shell.
+- `android_run_flow` stops at 25 actions, refuses a nested flow, and stops after 120 seconds.
+  Those limits were described on the tool and not enforced.
+- File pull writes a safe filename inside the artifact directory. A device path segment is no
+  longer used as a host path, and push/pull send the normalized device path that the allowlist
+  checked.
+- AVD and snapshot names must be a single token. A newline in a snapshot name is not forwarded to
+  the emulator console.
+- Perfetto data-source names must be simple identifiers, so a name cannot break out of the config
+  and add another output path.
+- Restoring the device HTTP proxy quotes the value and refuses anything that is not a proxy token.
+  A value read back from the device is not written into the shell command.
+- Accessibility dumps and other adb command logs are marked sensitive. The UI hierarchy was
+  already labeled sensitive, but the command log of the same XML was public.
+- Extra redaction patterns are capped at 16. A project config cannot stack enough patterns to
+  stall every tool call on the per-pattern deadline.
+
 - Redaction covers PEM key bodies, quoted JSON assignments, JWTs, GitHub and Slack tokens,
   `Authorization: Basic`, and `Cookie` headers. If a built-in rule times out, the output is
   withheld instead of returned. HAR query strings, database cells, and SharedPreferences values

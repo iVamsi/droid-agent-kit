@@ -197,20 +197,26 @@ class DefaultOperationPolicy(
             listOf("/sdcard/", "/storage/emulated/0/", "/storage/self/primary/")
 
         fun resolveThroughLinks(path: Path): Path = resolveHostPath(path)
+    }
+}
 
-        fun normalizeDevicePath(path: String): String {
-            val segments = path.split("/")
-            val normalized = mutableListOf<String>()
-            for (segment in segments) {
-                when (segment) {
-                    "", "." -> {}
-                    ".." -> if (normalized.isNotEmpty()) normalized.removeAt(normalized.size - 1)
-                    else -> normalized.add(segment)
-                }
-            }
-            return "/" + normalized.joinToString("/")
+/**
+ * Collapses `.` and `..` in a device path.
+ *
+ * Callers must pass this form to adb, not the raw string they checked. A lexical allowlist on one
+ * spelling and a command that uses another is how a traversal slips through.
+ */
+fun normalizeDevicePath(path: String): String {
+    val segments = path.split("/")
+    val normalized = mutableListOf<String>()
+    for (segment in segments) {
+        when (segment) {
+            "", "." -> {}
+            ".." -> if (normalized.isNotEmpty()) normalized.removeAt(normalized.size - 1)
+            else -> normalized.add(segment)
         }
     }
+    return "/" + normalized.joinToString("/")
 }
 
 /**
