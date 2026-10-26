@@ -186,14 +186,22 @@ class ConfigAndSafetyTest {
         val redactor =
             Redactor(RedactionConfig(enabled = true, extraPatterns = listOf(".*.*.*=.*")))
 
+        // 200KB is enough for a built-in rule to spend the 500ms budget first and withhold the
+        // output, so the extra pattern never runs and this assertion flakes. At 2KB the built-ins
+        // finish in well under the budget and this pattern still does not.
+        val input = "x".repeat(2_000)
         val started = System.nanoTime()
-        val result = redactor.redact("x".repeat(200_000))
+        val result = redactor.redact(input)
         val elapsedMs =
             java.util.concurrent.TimeUnit.NANOSECONDS
                 .toMillis(System.nanoTime() - started)
 
         assertTrue("redaction took ${elapsedMs}ms", elapsedMs < 5_000)
-        assertTrue(result.warnings.any { it.startsWith("redaction-pattern-timeout:extra-0") })
+        assertEquals(input, result.text)
+        assertTrue(
+            "expected the extra pattern to be abandoned in ${elapsedMs}ms, got ${result.warnings}",
+            result.warnings.any { it.startsWith("redaction-pattern-timeout:extra-0") },
+        )
     }
 
     @Test
