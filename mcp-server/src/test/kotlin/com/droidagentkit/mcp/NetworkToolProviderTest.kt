@@ -316,6 +316,7 @@ class NetworkToolProviderTest {
                   run-as) echo "uid=10234" ;;
                   settings)
                     op="${'$'}5"; key="${'$'}7"; val="${'$'}8"
+                    val="${'$'}{val#\'}"; val="${'$'}{val%\'}"
                     if [ "${'$'}op" = "put" ] && [ "${'$'}key" = "http_proxy" ]; then
                       echo "${'$'}val" >> "$proxyLog"
                       echo "ok"

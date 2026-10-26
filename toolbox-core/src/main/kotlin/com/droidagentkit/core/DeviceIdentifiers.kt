@@ -15,7 +15,13 @@ object DeviceIdentifiers {
     // adb serials cover USB serials, `host:port` for network devices, and `emulator-5554`.
     private val SERIAL = Regex("^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
 
+    // AVD and snapshot names are forwarded as a single emulator or `adb emu` argument. A leading
+    // dash is a flag, and a newline is a second console command, so the name is a single token.
+    private val EMULATOR_NAME = Regex("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
     fun isValidPackageName(value: String): Boolean = PACKAGE.matches(value)
 
     fun isValidDeviceSerial(value: String): Boolean = SERIAL.matches(value)
+
+    fun isValidEmulatorName(value: String): Boolean = EMULATOR_NAME.matches(value) && !value.contains("..")
 }

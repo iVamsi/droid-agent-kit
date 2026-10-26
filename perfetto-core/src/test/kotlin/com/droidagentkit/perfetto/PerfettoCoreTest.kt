@@ -35,6 +35,11 @@ class PerfettoCoreTest {
         PerfettoCaptureConfig(dataSources = emptyList())
     }
 
+    @Test(expected = IllegalArgumentException::class)
+    fun `capture config rejects a data source that breaks out of the name field`() {
+        PerfettoCaptureConfig(dataSources = listOf("linux.sched\" }\nwrite_into_file: \"/data/local/tmp/x"))
+    }
+
     @Test
     fun `parser handles columns and rows arrays`() {
         val output = """{"columns":["process_name","cpu_seconds"],"rows":[["com.example",1.5],["system",0.2]]}"""

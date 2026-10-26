@@ -467,11 +467,16 @@ object DroidAgentConfigLoader {
                             if (group != null) exposedGroups.add(group)
                         }
                     "redaction.extraPatterns" -> {
-                        val rejection = validateExtraPattern(value)
-                        if (rejection != null) {
-                            errors += ConfigError(lineNumber, "redaction.extraPatterns", rejection)
+                        if (extraPatterns.size >= MAX_EXTRA_PATTERNS) {
+                            warnings +=
+                                "line $lineNumber: extra redaction pattern ignored; at most $MAX_EXTRA_PATTERNS are applied"
                         } else {
-                            extraPatterns.add(value)
+                            val rejection = validateExtraPattern(value)
+                            if (rejection != null) {
+                                errors += ConfigError(lineNumber, "redaction.extraPatterns", rejection)
+                            } else {
+                                extraPatterns.add(value)
+                            }
                         }
                     }
                 }

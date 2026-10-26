@@ -155,6 +155,21 @@ class DeviceReadToolProviderTest {
     }
 
     @Test
+    fun `logcat start rejects a filter token that is a logcat flag`() {
+        val root = Files.createTempDirectory("dak-logcat-flag")
+        val dispatcher = dispatcher(root)
+
+        val result =
+            dispatcher.call(
+                "android_logcat_start",
+                mapOf("rootPath" to root.toString(), "deviceSerial" to "emulator-5554", "filter" to "-c"),
+            )
+
+        assertEquals("blocked", result["status"])
+        assertTrue((result["warnings"] as List<*>).contains("invalid-filter-token"))
+    }
+
+    @Test
     fun `job status is expired for an unknown job id`() {
         val root = Files.createTempDirectory("dak-job-unknown")
         val dispatcher = dispatcher(root)

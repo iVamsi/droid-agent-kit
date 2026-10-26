@@ -1168,6 +1168,7 @@ class DroidAgentMcpDispatcher(
                     requiresDevice = true,
                     timeoutSeconds = 60,
                     outputMode = com.droidagentkit.core.OutputMode.TEXT,
+                    sensitivity = com.droidagentkit.core.ArtifactSensitivity.SENSITIVE,
                 ),
             )
         if (runResult.status == ResultStatus.BLOCKED) return resultMap(runResult)
@@ -1399,12 +1400,13 @@ class DroidAgentMcpDispatcher(
     ): ToolResult =
         runner(root).run(
             CommandSpec(
-                id,
-                listOf(config.safety.adbPath) + args,
-                root.toString(),
-                false,
-                true,
-                60,
+                id = id,
+                command = listOf(config.safety.adbPath) + args,
+                workingDirectory = root.toString(),
+                mutatesProject = false,
+                requiresDevice = true,
+                timeoutSeconds = 60,
+                sensitivity = ArtifactSensitivity.SENSITIVE,
             ),
         )
 

@@ -16,9 +16,16 @@ data class PerfettoCaptureConfig(
         require(maxFileSizeBytes in 1..(2L * 1024L * 1024L * 1024L)) { "maxFileSizeBytes out of range" }
         require(dataSources.isNotEmpty()) { "at least one data source is required" }
         require(dataSources.size <= 16) { "too many data sources (max 16)" }
+        // The name is interpolated into a quoted protobuf-text field. A quote or newline would
+        // close that field and add further config, including another output path.
+        require(dataSources.all { DATA_SOURCE_NAME.matches(it) }) {
+            "data source names must be simple identifiers"
+        }
     }
 
     companion object {
+        private val DATA_SOURCE_NAME = Regex("^[A-Za-z][A-Za-z0-9._]{0,127}$")
+
         val DEFAULT_DATA_SOURCES: List<String> =
             listOf(
                 "linux.process_stats",

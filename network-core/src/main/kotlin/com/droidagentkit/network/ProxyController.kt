@@ -1,5 +1,7 @@
 package com.droidagentkit.network
 
+import com.droidagentkit.core.ShellQuote
+
 /**
  * Manages the device's global HTTP proxy (`settings global http_proxy`) around an interception
  * session. The prior value is saved before we install our own proxy and restored on every
@@ -33,7 +35,7 @@ class ProxyController(
     ): ProxySnapshot {
         val prior = readProxy(exec, serial)
         val proxy = "$host:$port"
-        exec.run(listOf(adbPath, "-s", serial, "shell", "settings", "put", "global", "http_proxy", proxy))
+        putProxy(exec, serial, proxy)
         return ProxySnapshot(priorProxy = prior, installedProxy = proxy)
     }
 
@@ -46,14 +48,14 @@ class ProxyController(
         serial: String,
         priorProxy: String?,
     ): String? {
-        val expected = if (priorProxy.isNullOrBlank()) null else priorProxy
+        // The prior value was read from the device. It is not a proxy just because settings
+        // returned it: a value with shell metacharacters would run as a second command when adb
+        // rejoins the argv. Anything that is not a single proxy token is cleared instead.
+        val restoring = priorProxy?.takeIf { SAFE_PROXY.matches(it) }
+        val expected = restoring
         repeat(2) { attempt ->
             try {
-                if (priorProxy.isNullOrBlank()) {
-                    exec.run(listOf(adbPath, "-s", serial, "shell", "settings", "put", "global", "http_proxy", ":none"))
-                } else {
-                    exec.run(listOf(adbPath, "-s", serial, "shell", "settings", "put", "global", "http_proxy", priorProxy))
-                }
+                putProxy(exec, serial, restoring ?: ":none")
             } catch (error: Exception) {
                 if (attempt == 1) return "proxy-restore-failed: ${error.message}"
                 return@repeat
@@ -65,6 +67,25 @@ class ProxyController(
             }
         }
         return "proxy-restore-unverified"
+    }
+
+    private companion object {
+        val SAFE_PROXY = Regex("^[A-Za-z0-9._:\\[\\]]{1,200}$")
+    }
+
+    /**
+     * `adb shell` rejoins arguments and re-parses them. The proxy value is the only one that is
+     * not a fixed word, so it is single-quoted, and it has to match [SAFE_PROXY] first.
+     */
+    private fun putProxy(
+        exec: NetworkCommandExecutor,
+        serial: String,
+        value: String,
+    ) {
+        val safe = if (SAFE_PROXY.matches(value)) value else ":none"
+        exec.run(
+            listOf(adbPath, "-s", serial, "shell", "settings", "put", "global", "http_proxy", ShellQuote.quote(safe)),
+        )
     }
 
     /** True when a leftover global HTTP proxy is set (useful as a preflight warning). */

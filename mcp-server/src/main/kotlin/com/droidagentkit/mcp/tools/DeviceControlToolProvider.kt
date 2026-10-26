@@ -5,6 +5,7 @@ import com.droidagentkit.core.ArtifactType
 import com.droidagentkit.core.AuthorizationDecision
 import com.droidagentkit.core.Capability
 import com.droidagentkit.core.CommandSpec
+import com.droidagentkit.core.DeviceIdentifiers
 import com.droidagentkit.core.JobState
 import com.droidagentkit.core.ManagedJobSpec
 import com.droidagentkit.core.OperationRequest
@@ -14,6 +15,7 @@ import com.droidagentkit.core.ResultStatus
 import com.droidagentkit.core.ShellQuote
 import com.droidagentkit.core.ToolGroup
 import com.droidagentkit.core.ToolResult
+import com.droidagentkit.core.normalizeDevicePath
 import com.droidagentkit.core.resolveHostPath
 import com.droidagentkit.device.DeviceToolContext
 import com.droidagentkit.device.FlowEmitters
@@ -22,6 +24,7 @@ import com.droidagentkit.device.UiFindResult
 import com.droidagentkit.mcp.McpTool
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.TimeUnit
 
 class DeviceControlToolProvider(
     private val context: DeviceToolContext,
@@ -42,7 +45,22 @@ class DeviceControlToolProvider(
                 "android_input_type",
                 "android_input_key",
             )
+
+        const val MAX_FLOW_ACTIONS = 25
+        const val MAX_FLOW_MILLIS = 120_000L
+        val SAFE_PULL_NAME = Regex("^[A-Za-z0-9._-]{1,128}$")
     }
+
+    /**
+     * A device path's last segment is not a host path. Reject `.`, `..`, and anything that is not
+     * a single filename so `Path.resolve` cannot leave the pull directory.
+     */
+    private fun safePullFileName(segment: String): String =
+        if (segment != "." && segment != ".." && !segment.contains("..") && SAFE_PULL_NAME.matches(segment)) {
+            segment
+        } else {
+            "remote.bin"
+        }
 
     override val group: ToolGroup = ToolGroup.DEVICE_CONTROL
 
@@ -686,6 +704,9 @@ class DeviceControlToolProvider(
         val avdName =
             arguments["avdName"]?.toString()?.takeIf { it.isNotBlank() }
                 ?: return blocked("missing-avd-name", "avdName is required for android_emulator_start.")
+        if (!DeviceIdentifiers.isValidEmulatorName(avdName)) {
+            return blocked("invalid-avd-name", "avdName '$avdName' is not a valid AVD name.")
+        }
         val (decision, denied) = authorize("android_emulator_start", setOf(Capability.EMULATOR_CONTROL), false, arguments)
         if (denied != null) return denied
         val root = context.resolveRoot(arguments)
@@ -732,6 +753,9 @@ class DeviceControlToolProvider(
         val name =
             arguments["snapshotName"]?.toString()?.takeIf { it.isNotBlank() }
                 ?: return blocked("missing-snapshot-name", "snapshotName is required for android_emulator_snapshot_save.")
+        if (!DeviceIdentifiers.isValidEmulatorName(name)) {
+            return blocked("invalid-snapshot-name", "snapshotName '$name' is not a valid snapshot name.")
+        }
         val (_, denied) = authorize("android_emulator_snapshot_save", setOf(Capability.EMULATOR_CONTROL), false, arguments)
         if (denied != null) return denied
         val serial = requireSerial(arguments) ?: return missingSerial("android_emulator_snapshot_save")
@@ -744,6 +768,9 @@ class DeviceControlToolProvider(
         val name =
             arguments["snapshotName"]?.toString()?.takeIf { it.isNotBlank() }
                 ?: return blocked("missing-snapshot-name", "snapshotName is required for android_emulator_snapshot_restore.")
+        if (!DeviceIdentifiers.isValidEmulatorName(name)) {
+            return blocked("invalid-snapshot-name", "snapshotName '$name' is not a valid snapshot name.")
+        }
         val (_, denied) = authorize("android_emulator_snapshot_restore", setOf(Capability.EMULATOR_RESTORE), true, arguments)
         if (denied != null) return denied
         val serial = requireSerial(arguments) ?: return missingSerial("android_emulator_snapshot_restore")
@@ -964,6 +991,7 @@ class DeviceControlToolProvider(
         val remote =
             arguments["remotePath"]?.toString()?.takeIf { it.isNotBlank() }
                 ?: return blocked("missing-remote-path", "remotePath is required for android_file_pull.")
+        val normalizedRemote = normalizeDevicePath(remote)
         val (_, denied) =
             authorize("android_file_pull", setOf(Capability.FILE_EXPORT), false, arguments, devicePaths = listOf(remote))
         if (denied != null) return denied
@@ -972,8 +1000,20 @@ class DeviceControlToolProvider(
         val outDir = context.artifactOutputDir(root).resolve("pulls")
         context.artifactBudgetBlock()?.let { return context.resultMap(it) }
         Files.createDirectories(outDir)
-        val local = outDir.resolve(remote.substringAfterLast('/').ifBlank { "remote.bin" })
-        val result = runAdb(arguments, listOf("-s", serial, "pull", remote, local.toString()), "Pull $remote from $serial", false)
+        // The last segment of a device path is not a host filename. On Windows a segment such as
+        // `foo\..\..\secret` is a relative path with parent references, so resolve() would leave
+        // the artifact directory. Keep only a single safe name.
+        val local = outDir.resolve(safePullFileName(normalizedRemote.substringAfterLast('/')))
+        if (local.parent?.toAbsolutePath()?.normalize() != outDir.toAbsolutePath().normalize()) {
+            return blocked("unsafe-local-name", "Refusing to pull into a path outside artifact storage.")
+        }
+        val result =
+            runAdb(
+                arguments,
+                listOf("-s", serial, "pull", normalizedRemote, local.toString()),
+                "Pull $normalizedRemote from $serial",
+                false,
+            )
         if ("artifact-budget-exceeded" in result.warnings) Files.deleteIfExists(local)
         if (result.status == ResultStatus.SUCCESS && Files.exists(local)) {
             val ref =
@@ -996,6 +1036,7 @@ class DeviceControlToolProvider(
         val remote =
             arguments["remotePath"]?.toString()?.takeIf { it.isNotBlank() }
                 ?: return blocked("missing-remote-path", "remotePath is required for android_file_push.")
+        val normalizedRemote = normalizeDevicePath(remote)
         val localFile = Path.of(localPath)
         val (_, denied) =
             authorize(
@@ -1010,7 +1051,13 @@ class DeviceControlToolProvider(
         val serial = requireSerial(arguments) ?: return missingSerial("android_file_push")
         val opened = resolveHostPath(localFile)
         if (!Files.exists(opened)) return blocked("missing-local-file", "Local file does not exist: $localPath")
-        val result = runAdb(arguments, listOf("-s", serial, "push", opened.toString(), remote), "Push $localPath to $serial:$remote", false)
+        val result =
+            runAdb(
+                arguments,
+                listOf("-s", serial, "push", opened.toString(), normalizedRemote),
+                "Push $localPath to $serial:$normalizedRemote",
+                false,
+            )
         return context.resultMap(result)
     }
 
@@ -1083,16 +1130,35 @@ class DeviceControlToolProvider(
     private fun runFlow(arguments: Map<String, Any?>): Map<String, Any> {
         val actions = arguments["actions"] as? List<Map<String, Any?>> ?: emptyList()
         if (actions.isEmpty()) return blocked("missing-actions", "actions is required for android_run_flow.")
+        if (actions.size > MAX_FLOW_ACTIONS) {
+            return blocked("flow-too-long", "android_run_flow accepts at most $MAX_FLOW_ACTIONS actions.")
+        }
         val (_, denied) = authorize("android_run_flow", setOf(Capability.DEVICE_INPUT, Capability.APP_CONTROL), false, arguments)
         if (denied != null) return denied
         val serial = requireSerial(arguments) ?: return missingSerial("android_run_flow")
         val stopOnError = arguments["stopOnError"]?.toString()?.toBooleanStrictOrNull() ?: true
         val results = mutableListOf<Map<String, Any>>()
+        val startedAt = System.nanoTime()
         for ((index, action) in actions.withIndex()) {
             val toolName = action["tool"]?.toString() ?: continue
+            val outcome = mutableMapOf<String, Any>("step" to index, "tool" to toolName)
+            if (toolName == "android_run_flow") {
+                outcome["status"] = "blocked"
+                outcome["summary"] = "Nested flows are not allowed."
+                outcome["warnings"] = listOf("nested-flow")
+                results.add(outcome)
+                break
+            }
+            val elapsedMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
+            if (elapsedMillis >= MAX_FLOW_MILLIS) {
+                outcome["status"] = "blocked"
+                outcome["summary"] = "Flow stopped after ${MAX_FLOW_MILLIS / 1000} seconds."
+                outcome["warnings"] = listOf("flow-time-exceeded")
+                results.add(outcome)
+                break
+            }
             val actionArgs = (action["arguments"] as? Map<String, Any?> ?: emptyMap()).toMutableMap()
             actionArgs["deviceSerial"] = serial
-            val outcome = mutableMapOf<String, Any>("step" to index, "tool" to toolName)
             try {
                 val stepResult = callByName(toolName, actionArgs)
                 outcome.putAll(stepResult)

@@ -62,7 +62,7 @@ class ProxyControllerTest {
         val snapshot = ProxyController(adb).installProxy(exec, "emulator-5554", "10.0.2.2", 8080)
         assertEquals("10.0.2.2:8888", snapshot.priorProxy)
         assertEquals("10.0.2.2:8080", snapshot.installedProxy)
-        assertTrue(calls.any { it == "shell settings put global http_proxy 10.0.2.2:8080" })
+        assertTrue(calls.any { it == "shell settings put global http_proxy '10.0.2.2:8080'" })
     }
 
     @Test
@@ -84,7 +84,7 @@ class ProxyControllerTest {
             }
         val error = ProxyController(adb).restoreProxy(exec, "emulator-5554", null)
         assertNull(error)
-        assertTrue(calls.any { it == "shell settings put global http_proxy :none" })
+        assertTrue(calls.any { it == "shell settings put global http_proxy ':none'" })
     }
 
     @Test
@@ -106,7 +106,7 @@ class ProxyControllerTest {
             }
         val error = ProxyController(adb).restoreProxy(exec, "emulator-5554", "10.0.2.2:8888")
         assertNull(error)
-        assertTrue(calls.any { it == "shell settings put global http_proxy 10.0.2.2:8888" })
+        assertTrue(calls.any { it == "shell settings put global http_proxy '10.0.2.2:8888'" })
     }
 
     @Test
@@ -125,5 +125,24 @@ class ProxyControllerTest {
             }
         val error = ProxyController(adb).restoreProxy(exec, "emulator-5554", null)
         assertTrue(error!!.contains("proxy-restore-unverified"))
+    }
+
+    @Test
+    fun `restoreProxy clears a device value that is not a proxy token`() {
+        val calls = mutableListOf<String>()
+        val exec =
+            object : NetworkCommandExecutor {
+                override fun run(
+                    command: List<String>,
+                    binary: Boolean,
+                ): ByteArray {
+                    calls += command.drop(3).joinToString(" ")
+                    return ":none".toByteArray()
+                }
+            }
+        val error = ProxyController(adb).restoreProxy(exec, "emulator-5554", "127.0.0.1:9; id")
+        assertNull(error)
+        assertTrue(calls.none { it.contains(";") })
+        assertTrue(calls.any { it == "shell settings put global http_proxy ':none'" })
     }
 }

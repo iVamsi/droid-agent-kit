@@ -476,7 +476,9 @@ class DeviceReadToolProvider(
                 filter.split(Regex("\\s+")).filter { it.isNotBlank() }
             }
         if (filterTokens.size > 8) return blocked("filter-too-long", "logcat filter is bounded to 8 tokens.")
-        val invalidToken = filterTokens.firstOrNull { !it.matches(Regex("^[A-Za-z0-9_*:.-]+$")) }
+        // A token may not start with '-'. logcat scans its own argv for flags, and ShellQuote only
+        // stops the device shell from splitting words — it still hands `-c` or `-b` to logcat.
+        val invalidToken = filterTokens.firstOrNull { it.startsWith("-") || !it.matches(FILTER_TOKEN) }
         if (invalidToken !=
             null
         ) {
@@ -517,7 +519,7 @@ class DeviceReadToolProvider(
         val spec =
             CommandSpec(
                 id = jobId,
-                command = listOf(adbPath, "-s", serial, "shell") + logcatArgs,
+                command = listOf(adbPath, "-s", serial, "shell") + logcatArgs.map(ShellQuote::quote),
                 workingDirectory = root.toString(),
                 mutatesProject = false,
                 requiresDevice = true,
@@ -573,7 +575,8 @@ class DeviceReadToolProvider(
             CommandSpec(
                 id = jobId,
                 command =
-                    listOf(adbPath, "-s", serial, "shell", "screenrecord", "--time-limit", durationSeconds.toString(), devicePath),
+                    listOf(adbPath, "-s", serial, "shell") +
+                        listOf("screenrecord", "--time-limit", durationSeconds.toString(), devicePath).map(ShellQuote::quote),
                 workingDirectory = root.toString(),
                 mutatesProject = false,
                 requiresDevice = true,
@@ -751,6 +754,7 @@ class DeviceReadToolProvider(
         const val RECORD_JOB_PREFIX = "screenrecord-"
         const val RECORD_DEVICE_DIR = "/sdcard"
         val RECORD_JOB_ID = Regex("^$RECORD_JOB_PREFIX[A-Za-z0-9_.-]{1,120}$")
+        val FILTER_TOKEN = Regex("^[A-Za-z0-9_*:.][A-Za-z0-9_*:.-]*$")
     }
 
     private fun jobStatusWire(state: JobState): String =
