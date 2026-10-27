@@ -1,3 +1,21 @@
+// Kover 0.9.11 resolves JetBrains coverage-report 1.0.25, which still depends on
+// FreeMarker 2.3.32 (GHSA-27j2-h3m2-8237). No newer coverage-report release has
+// moved off that version, so pin the patched 2.3.35 line on the buildscript
+// classpath. This is a report-generator dependency, not a runtime library.
+buildscript {
+    repositories {
+        mavenCentral()
+    }
+    configurations.named("classpath").configure {
+        resolutionStrategy.eachDependency {
+            if (requested.group == "org.freemarker" && requested.name == "freemarker") {
+                useVersion("2.3.35")
+                because("GHSA-27j2-h3m2-8237: FreeMarker template loading path traversal")
+            }
+        }
+    }
+}
+
 plugins {
     alias(libs.plugins.kotlin.jvm) apply false
     alias(libs.plugins.ktlint) apply false
