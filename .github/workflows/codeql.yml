@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: read
       security-events: write
     env:
       JAVA_TOOL_OPTIONS: -Djava.awt.headless=true
