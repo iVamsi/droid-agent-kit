@@ -76,14 +76,10 @@ jobs:
           git commit -m "[dependabot skip] Update dependency verification hashes" -- gradle/verification-metadata.xml
           git push "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${BRANCH}"
 
-      # A private repository on a personal free account can't have branch rules, so there are no
-      # required checks and gh would merge at once instead of waiting. Only enable auto-merge where
-      # branch rules can hold the merge back.
       - name: Enable auto-merge for patch and minor updates
         if: >-
-          !github.event.repository.private && (
           steps.meta.outputs.update-type == 'version-update:semver-patch' ||
-          steps.meta.outputs.update-type == 'version-update:semver-minor')
+          steps.meta.outputs.update-type == 'version-update:semver-minor'
         env:
           # Not the default token: merges it makes don't trigger workflows on main, and it can't
           # merge a PR that changes workflow files.

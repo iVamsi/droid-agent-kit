@@ -12,9 +12,6 @@ permissions: read-all
 jobs:
   analysis:
     name: Scorecard analysis
-    # Scorecard can't read a private repository with the default token, and results can only be
-    # published for public ones.
-    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     permissions:
       security-events: write
