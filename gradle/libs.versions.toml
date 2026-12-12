@@ -1,6 +1,6 @@
 [versions]
 kotlin = "2.5.0"
-ktlint = "14.2.0"
+ktlint = "15.0.0"
 shadow = "9.6.1"
 detekt = "1.23.8"
 kover = "0.9.11"
