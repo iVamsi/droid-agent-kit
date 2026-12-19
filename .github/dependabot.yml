@@ -17,6 +17,15 @@ updates:
       logback:
         patterns:
           - "ch.qos.logback*"
+    # CodeQL's Kotlin extractor only supports Kotlin below 2.4.30, and the CodeQL job fails on
+    # anything newer. Hold Kotlin back until a CodeQL release supports it, then remove this block.
+    ignore:
+      - dependency-name: "org.jetbrains.kotlin*"
+        versions: [">=2.4.30"]
+      - dependency-name: "jvm"
+        versions: [">=2.4.30"]
+      - dependency-name: "plugin.serialization"
+        versions: [">=2.4.30"]
 
   - package-ecosystem: "github-actions"
     directory: "/"
